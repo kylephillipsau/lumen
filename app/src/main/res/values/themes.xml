@@ -1,0 +1,9 @@
+<resources>
+    <color name="background">#FF08080B</color>
+
+    <style name="Theme.Lumen" parent="android:Theme.DeviceDefault.NoActionBar">
+        <item name="android:windowBackground">@color/background</item>
+        <item name="android:windowShowWallpaper">false</item>
+        <item name="android:windowAnimationStyle">@null</item>
+    </style>
+</resources>

@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 320x180 TV banner: a warm point of light on near-black. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="320dp"
+    android:height="180dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180">
+    <path android:pathData="M0,0h320v180h-320z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:centerX="160"
+                android:centerY="90"
+                android:gradientRadius="190"
+                android:type="radial">
+                <item android:color="#FF2A2118" android:offset="0" />
+                <item android:color="#FF0B0B0F" android:offset="0.6" />
+                <item android:color="#FF060608" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M160,52a38,38 0,1 1,-0.01 0z"
+        android:strokeWidth="5"
+        android:strokeColor="#FFF2B65A" />
+    <path
+        android:fillColor="#FFF7D9A0"
+        android:pathData="M160,78a12,12 0,1 1,-0.01 0z" />
+</vector>

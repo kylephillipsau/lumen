@@ -1,0 +1,20 @@
+<resources>
+    <string name="app_name">Lumen</string>
+    <string name="continue_watching">Continue watching</string>
+    <string name="all_apps">All apps</string>
+    <string name="allow_continue_watching">Allow access to show Continue watching</string>
+    <string name="move_left">Move left</string>
+    <string name="move_right">Move right</string>
+    <string name="add_favourite">Add to home screen</string>
+    <string name="remove_favourite">Remove from home screen</string>
+    <string name="hide_app">Hide</string>
+    <string name="unhide_app">Unhide</string>
+    <string name="app_info">App info</string>
+    <string name="uninstall">Uninstall</string>
+    <string name="show_hidden">Show hidden apps (%1$d)</string>
+    <string name="hide_hidden">Hide hidden apps</string>
+    <string name="minutes_left">%1$d min left</string>
+    <string name="minutes">%1$d min</string>
+    <string name="season_episode">S%1$s · E%2$s</string>
+    <string name="cannot_open">Couldn\'t open %1$s</string>
+</resources>
