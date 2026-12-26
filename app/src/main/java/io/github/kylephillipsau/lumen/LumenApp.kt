@@ -29,8 +29,9 @@ class LumenApp : Application(), SingletonImageLoader.Factory {
     override fun newImageLoader(context: PlatformContext): ImageLoader =
         ImageLoader.Builder(context)
             .components {
-                add(WatchArtFetcher.Factory())
-                add(OkHttpNetworkFetcherFactory())
+                val network = OkHttpNetworkFetcherFactory()
+                add(WatchArtFetcher.Factory(network))
+                add(network)
             }
             .build()
 }
