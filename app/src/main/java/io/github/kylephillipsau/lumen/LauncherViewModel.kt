@@ -17,6 +17,7 @@ import io.github.kylephillipsau.lumen.data.AppEntry
 import io.github.kylephillipsau.lumen.data.AppsRepository
 import io.github.kylephillipsau.lumen.data.ConfigStore
 import io.github.kylephillipsau.lumen.data.LumenConfig
+import io.github.kylephillipsau.lumen.data.NewVideosRepository
 import io.github.kylephillipsau.lumen.data.READ_TV_LISTINGS
 import io.github.kylephillipsau.lumen.data.WatchNextItem
 import io.github.kylephillipsau.lumen.data.WatchNextRepository
@@ -43,13 +44,17 @@ class LauncherViewModel(app: android.app.Application) : AndroidViewModel(app) {
     private val configStore = (app as LumenApp).configStore
     private val appsRepo = AppsRepository(app)
     private val watchRepo = WatchNextRepository(app)
+    private val videosRepo = NewVideosRepository(app)
 
     val config: StateFlow<LumenConfig> = configStore.config
+    private val updater = (app as LumenApp).updater
+    val update: StateFlow<UpdateState> = updater.state
     val filesVersion: StateFlow<Int> = configStore.filesVersion
     val wallpaperDir: File get() = configStore.dir
 
     private val _apps = MutableStateFlow<List<AppEntry>>(emptyList())
     private val _watch = MutableStateFlow<List<WatchNextItem>>(emptyList())
+    private val _videos = MutableStateFlow<List<WatchNextItem>>(emptyList())
     private val _hasPermission = MutableStateFlow(false)
     private val _watchReady = MutableStateFlow(false)
     private val _appsReady = MutableStateFlow(false)
@@ -84,15 +89,26 @@ class LauncherViewModel(app: android.app.Application) : AndroidViewModel(app) {
             !cw.enabled -> emptyList()
             cw.apps.isEmpty() -> items
             else -> items.filter { it.packageName in cw.apps }
-        }
+        }.take(MAX_CONTINUE_WATCHING)
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
+    val newVideos: StateFlow<List<WatchNextItem>> = combine(_videos, config) { items, cfg ->
+        if (cfg.newVideos.enabled) items else emptyList()
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    private val videoSignals = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     private val watchSignals = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     private val packageSignals = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
     private val watchObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) {
             refreshWatchNext()
+        }
+    }
+
+    private val videosObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) {
+            videoSignals.tryEmit(Unit)
         }
     }
 
@@ -114,6 +130,13 @@ class LauncherViewModel(app: android.app.Application) : AndroidViewModel(app) {
             }
         }
         viewModelScope.launch {
+            _videos.value = withContext(Dispatchers.IO) { videosRepo.load() }
+            // SmartTube clears the list and adds it back row by row. Wait for it to finish.
+            videoSignals.debounce(1_000).collect {
+                _videos.value = withContext(Dispatchers.IO) { videosRepo.load() }
+            }
+        }
+        viewModelScope.launch {
             packageSignals.debounce(400).collect { reloadApps() }
         }
         refreshPermission()
@@ -122,6 +145,11 @@ class LauncherViewModel(app: android.app.Application) : AndroidViewModel(app) {
             TvContract.WatchNextPrograms.CONTENT_URI,
             true,
             watchObserver,
+        )
+        app.contentResolver.registerContentObserver(
+            TvContract.PreviewPrograms.CONTENT_URI,
+            true,
+            videosObserver,
         )
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_PACKAGE_ADDED)
@@ -133,10 +161,14 @@ class LauncherViewModel(app: android.app.Application) : AndroidViewModel(app) {
         ContextCompat.registerReceiver(app, packageReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
     }
 
+    fun installUpdate() = updater.install()
+
     fun onResume() {
+        updater.checkIfDue()
         configStore.reload()
         refreshPermission()
         refreshWatchNext()
+        videoSignals.tryEmit(Unit)
     }
 
     fun onHomePressed() {
@@ -190,6 +222,7 @@ class LauncherViewModel(app: android.app.Application) : AndroidViewModel(app) {
 
     override fun onCleared() {
         getApplication<android.app.Application>().contentResolver.unregisterContentObserver(watchObserver)
+        getApplication<android.app.Application>().contentResolver.unregisterContentObserver(videosObserver)
         runCatching { getApplication<android.app.Application>().unregisterReceiver(packageReceiver) }
     }
 
@@ -212,6 +245,9 @@ class LauncherViewModel(app: android.app.Application) : AndroidViewModel(app) {
 
     private companion object {
         const val TAG = "Lumen"
+
+        /** VLC adds every video it finds, which can be hundreds, and each one loads artwork. */
+        const val MAX_CONTINUE_WATCHING = 30
 
         /** Home-row order the first time there is no config file. */
         val KNOWN_MEDIA_APPS = listOf(

@@ -15,15 +15,22 @@ class LumenApp : Application(), SingletonImageLoader.Factory {
     lateinit var configStore: ConfigStore
         private set
 
+    lateinit var updater: Updater
+        private set
+
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     override fun onCreate() {
         super.onCreate()
         configStore = ConfigStore(this, appScope)
+        updater = Updater(this, appScope)
     }
 
     override fun newImageLoader(context: PlatformContext): ImageLoader =
         ImageLoader.Builder(context)
-            .components { add(OkHttpNetworkFetcherFactory()) }
+            .components {
+                add(WatchArtFetcher.Factory())
+                add(OkHttpNetworkFetcherFactory())
+            }
             .build()
 }

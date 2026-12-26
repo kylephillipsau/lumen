@@ -9,3 +9,6 @@ keystore.properties
 *.iml
 .DS_Store
 captures/
+
+# Local notes about this house and its devices
+HANDOFF.md

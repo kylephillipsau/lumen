@@ -7,6 +7,7 @@ Lumen is free software under the [GNU GPL v3](LICENSE).
 ## What it shows
 
 - **Continue watching**, from Android's Watch Next list. On this setup that list is filled by Jellyfin. Open a card to resume in the app that published it.
+- **New videos**, from SmartTube's Subscriptions. Press Down from Continue watching to reach it. It works without a Google account: see [SmartTube](#smarttube).
 - **Favourites**, in the order you set. Long-press a card to move it, take it off the row, or open its system app info.
 - **All apps**, a six-column grid. Long-press to pin or unpin, hide, open app info, or uninstall. Hidden apps sit behind "Show hidden apps".
 - **Clock** in the top right, following the 12- or 24-hour setting.
@@ -14,27 +15,63 @@ Lumen is free software under the [GNU GPL v3](LICENSE).
 
 The stock remote's Back button does nothing on the home rows. Home brings you back to the first card.
 
+## Mouse and keyboard
+
+A wireless keyboard with a touchpad works alongside the remote.
+
+| Input | Does |
+|---|---|
+| Move the pointer | Focuses the card or menu item under it |
+| Click | Opens it |
+| Right-click, or click and hold | Opens the card's menu |
+| Click beside a menu | Closes it |
+| Wheel or two-finger scroll | Scrolls the rows and the grid |
+| Arrow keys and Enter | Same as the remote. Hold Enter for the menu |
+| Esc | Back |
+
+All apps shows a back arrow beside its title while the mouse is in use.
+
+## SmartTube
+
+SmartTube keeps its own subscriptions on the device, so new uploads can show up here without a Google account. Hold OK on a video in SmartTube and choose "Subscribe to the channel" (it may read "Subscribe/Unsubscribe from the channel").
+
+SmartTube updates the list about every 15 minutes, and only publishes it when it finds a launcher it knows. Lumen is not on its list, so keep Projectivy or the stock launcher installed. "Disable Channels service" in SmartTube's settings must be off.
+
 ## Install
 
-The debug build is what you sideload. From this directory, with JDK 21 (Gradle 8.14 will not start on newer JDKs):
+Turn on Network debugging on the Shield (Settings, Device Preferences, Developer options), then run this from a computer with `adb`:
+
+```sh
+tools/setup-shield.sh <shield-ip>
+```
+
+It installs the latest release and makes Lumen the home screen. To do that it disables the stock launcher, because Android ignores any other home app while that one is enabled. `tools/setup-shield.sh <shield-ip> --undo` puts the stock one back.
+
+## Updates
+
+Lumen checks GitHub for a new release every few hours. When there is one, an Update button appears beside the clock: press Up to reach it, then choose Install on Android's confirmation. Cancel is highlighted first.
+
+Android only installs an update signed with the same key as the app it replaces. Debug builds use another key, so they don't check.
+
+To publish one, commit your changes and run:
+
+```sh
+./release.sh 0.2.0 "What changed"
+```
+
+The signing key lives in `~/.android/lumen`, outside this repo. Back it up. Without it, nobody who has Lumen installed can be sent another update.
+
+## Build
+
+With JDK 21 (Gradle 8.14 will not start on newer JDKs):
 
 ```sh
 export JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home
-./gradlew :app:assembleDebug
-```
-
-Point `adb` at the Shield, then install and make Lumen the home app. `set-home-activity` has to happen before you press Home, or Android shows a chooser. Projectivy can stay installed as a fallback.
-
-```sh
-export ANDROID_SERIAL=172.16.1.124:5555
-adb install -r -t app/build/outputs/apk/debug/app-debug.apk
-adb shell pm grant io.github.kylephillipsau.lumen android.permission.READ_TV_LISTINGS
-adb shell cmd package set-home-activity io.github.kylephillipsau.lumen/.MainActivity
+./gradlew :app:assembleRelease
+tools/setup-shield.sh <shield-ip> app/build/outputs/apk/release/app-release.apk
 ```
 
 `READ_TV_LISTINGS` is what lets the Continue watching row see other apps' programmes. Without it, that row asks for the permission instead of listing titles. The first launch also requests it on screen.
-
-A release build would need its own keystore. Switching from this debug signature to a release signature means uninstalling first.
 
 ## config.json
 
@@ -55,7 +92,9 @@ adb shell am broadcast -n io.github.kylephillipsau.lumen/.ReloadReceiver -a io.g
   "favorites": ["org.jellyfin.androidtv", "org.smarttube.stable", "org.videolan.vlc"],
   "hidden": [],
   "continueWatching": { "enabled": true, "apps": [] },
+  "newVideos": { "enabled": true },
   "wallpaper": { "image": null, "dim": 0.45 },
+  "dashboard": null,
   "clock": true,
   "showNonTvApps": false
 }
@@ -67,8 +106,10 @@ adb shell am broadcast -n io.github.kylephillipsau.lumen/.ReloadReceiver -a io.g
 | `hidden` | Package names left out of All apps. |
 | `continueWatching.enabled` | Turn the top row off. |
 | `continueWatching.apps` | Only show these packages. An empty list shows every app that published a programme. |
+| `newVideos.enabled` | Turn SmartTube's row off. |
 | `wallpaper.image` | A file name in the same folder, or an `http`/`https` URL. `null` is the built-in dark background. |
 | `wallpaper.dim` | Black overlay on the picture. `0` leaves it alone, `1` is black. |
+| `dashboard` | An `http` or `https` page, shown from a tile on the home row. `null` hides the tile. A Grafana public dashboard works here. |
 | `clock` | Show or hide the clock. |
 | `showNonTvApps` | Also list phone apps that have no TV banner. |
 

@@ -119,33 +119,34 @@ class WatchNextRepository(private val context: Context) {
         }
     }
 
-    private class Cols(private val cursor: Cursor) {
-        private val index = HashMap<String, Int>()
-
-        fun string(name: String): String? {
-            val i = index(name)
-            if (i < 0 || cursor.isNull(i)) return null
-            return cursor.getString(i)?.trim()?.takeIf { it.isNotEmpty() }
-        }
-
-        fun long(name: String): Long {
-            val i = index(name)
-            if (i < 0 || cursor.isNull(i)) return 0L
-            return cursor.getLong(i)
-        }
-
-        /** Null when the column isn't in the cursor. */
-        fun int(name: String): Int? {
-            val i = index(name)
-            if (i < 0 || cursor.isNull(i)) return null
-            return cursor.getInt(i)
-        }
-
-        private fun index(name: String) = index.getOrPut(name) { cursor.getColumnIndex(name) }
-    }
-
     private companion object {
         const val TAG = "Lumen"
         const val LOG_ROWS = 20
     }
+}
+
+/** Reads columns by name. A missing column reads as null or 0. */
+internal class Cols(private val cursor: Cursor) {
+    private val index = HashMap<String, Int>()
+
+    fun string(name: String): String? {
+        val i = index(name)
+        if (i < 0 || cursor.isNull(i)) return null
+        return cursor.getString(i)?.trim()?.takeIf { it.isNotEmpty() }
+    }
+
+    fun long(name: String): Long {
+        val i = index(name)
+        if (i < 0 || cursor.isNull(i)) return 0L
+        return cursor.getLong(i)
+    }
+
+    /** Null when the column isn't in the cursor. */
+    fun int(name: String): Int? {
+        val i = index(name)
+        if (i < 0 || cursor.isNull(i)) return null
+        return cursor.getInt(i)
+    }
+
+    private fun index(name: String) = index.getOrPut(name) { cursor.getColumnIndex(name) }
 }

@@ -42,14 +42,17 @@ internal fun PosterCard(
     Card(
         onClick = onClick,
         onLongClick = onLongClick,
-        modifier = modifier.then(focusModifier),
+        modifier = modifier
+            .then(focusModifier)
+            .mouseClickable(onLongClick = onLongClick, onClick = onClick),
         interactionSource = interaction,
         shape = CardDefaults.shape(shape = CardCorner),
         colors = CardDefaults.colors(
             containerColor = LumenColors.Raised,
             focusedContainerColor = LumenColors.Raised,
         ),
-        scale = CardDefaults.scale(focusedScale = 1.08f),
+        // The library eases this back over 500ms, so the row lags the remote.
+        scale = CardDefaults.scale(focusedScale = 1f),
         border = CardDefaults.border(
             focusedBorder = Border(
                 border = BorderStroke(2.dp, LumenColors.Ink),

@@ -1,7 +1,13 @@
 <resources>
     <string name="app_name">Lumen</string>
     <string name="continue_watching">Continue watching</string>
+    <string name="new_videos">New videos</string>
     <string name="all_apps">All apps</string>
+    <string name="update_to">Update Lumen to %1$s</string>
+    <string name="update_downloading">Downloading…</string>
+    <string name="update_retry">Update failed. Try again</string>
+    <string name="back">Back</string>
+    <string name="grafana">Grafana</string>
     <string name="allow_continue_watching">Allow access to show Continue watching</string>
     <string name="move_left">Move left</string>
     <string name="move_right">Move right</string>

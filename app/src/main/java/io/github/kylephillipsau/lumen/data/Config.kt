@@ -31,13 +31,22 @@ data class ContinueWatchingConfig(
 )
 
 @Serializable
+data class NewVideosConfig(
+    val enabled: Boolean = true,
+)
+
+@Serializable
 data class LumenConfig(
     /** Packages pinned to the home screen, in order. */
     val favorites: List<String> = emptyList(),
     /** Packages left out of All apps. */
     val hidden: List<String> = emptyList(),
     val continueWatching: ContinueWatchingConfig = ContinueWatchingConfig(),
+    /** SmartTube's new uploads, under Continue watching. */
+    val newVideos: NewVideosConfig = NewVideosConfig(),
     val wallpaper: WallpaperConfig = WallpaperConfig(),
+    /** http(s) page on the home row, such as a Grafana public dashboard. Null hides the tile. */
+    val dashboard: String? = null,
     val clock: Boolean = true,
     /** Also list phone apps that have no TV launcher entry. */
     val showNonTvApps: Boolean = false,

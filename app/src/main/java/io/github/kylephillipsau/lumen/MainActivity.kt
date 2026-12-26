@@ -4,12 +4,15 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.util.Log
+import android.view.KeyEvent
+import android.view.MotionEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModelProvider
 import io.github.kylephillipsau.lumen.data.READ_TV_LISTINGS
+import io.github.kylephillipsau.lumen.ui.InputMode
 import io.github.kylephillipsau.lumen.ui.LumenScreen
 import io.github.kylephillipsau.lumen.ui.LumenTheme
 
@@ -42,6 +45,26 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         vm.onResume()
+    }
+
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        InputMode.onMotion(event)
+        return super.dispatchGenericMotionEvent(event)
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        InputMode.onMotion(event)
+        return super.dispatchTouchEvent(event)
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        InputMode.onKey(event)
+        // Escape does not reach the back handlers by itself.
+        if (event.keyCode == KeyEvent.KEYCODE_ESCAPE) {
+            if (event.action == KeyEvent.ACTION_UP) onBackPressedDispatcher.onBackPressed()
+            return true
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     override fun onNewIntent(intent: Intent) {

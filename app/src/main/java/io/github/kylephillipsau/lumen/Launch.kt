@@ -12,6 +12,25 @@ import io.github.kylephillipsau.lumen.data.headline
 
 private const val TAG = "Lumen"
 
+fun Context.openDashboard(url: String) {
+    val page = runCatching { Uri.parse(url.trim()) }.getOrNull()
+    val scheme = page?.scheme
+    if (page == null || (scheme != "https" && scheme != "http") || page.host.isNullOrBlank()) {
+        Log.w(TAG, "Ignoring dashboard url: $url")
+        toast(getString(R.string.cannot_open, getString(R.string.grafana)))
+        return
+    }
+    val themed = if (page.getQueryParameter("theme").isNullOrBlank()) {
+        page.buildUpon().appendQueryParameter("theme", "dark").build()
+    } else {
+        page
+    }
+    startOrToast(
+        Intent(this, DashboardActivity::class.java).putExtra(DashboardActivity.EXTRA_URL, themed.toString()),
+        getString(R.string.grafana),
+    )
+}
+
 fun Context.launchApp(packageName: String, label: String) {
     val intent = packageManager.getLeanbackLaunchIntentForPackage(packageName)
         ?: packageManager.getLaunchIntentForPackage(packageName)
