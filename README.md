@@ -7,7 +7,8 @@ Lumen is free software under the [GNU GPL v3](LICENSE).
 ## What it shows
 
 - **Continue watching**, from Android's Watch Next list. On this setup that list is filled by Jellyfin. Open a card to resume in the app that published it.
-- **New videos**, from SmartTube's Subscriptions. Press Down from Continue watching to reach it. It works without a Google account: see [SmartTube](#smarttube).
+- **VLC**, the files you haven't finished. Each series appears once, at the episode watched last, with names read from the file name. Whichever of VLC and Continue watching was used last comes first.
+- **New videos**, from SmartTube's Subscriptions. Press Down to move between these rows. It works without a Google account: see [SmartTube](#smarttube).
 - **Favourites**, in the order you set. Long-press a card to move it, take it off the row, or open its system app info.
 - **All apps**, a six-column grid. Long-press to pin or unpin, hide, open app info, or uninstall. Hidden apps sit behind "Show hidden apps".
 - **Clock** in the top right, following the 12- or 24-hour setting.
@@ -92,6 +93,7 @@ adb shell am broadcast -n io.github.kylephillipsau.lumen/.ReloadReceiver -a io.g
   "favorites": ["org.jellyfin.androidtv", "org.smarttube.stable", "org.videolan.vlc"],
   "hidden": [],
   "continueWatching": { "enabled": true, "apps": [] },
+  "vlc": { "enabled": true },
   "newVideos": { "enabled": true },
   "wallpaper": { "image": null, "dim": 0.45 },
   "dashboard": null,
@@ -106,6 +108,7 @@ adb shell am broadcast -n io.github.kylephillipsau.lumen/.ReloadReceiver -a io.g
 | `hidden` | Package names left out of All apps. |
 | `continueWatching.enabled` | Turn the top row off. |
 | `continueWatching.apps` | Only show these packages. An empty list shows every app that published a programme. |
+| `vlc.enabled` | Turn VLC's row off. |
 | `newVideos.enabled` | Turn SmartTube's row off. |
 | `wallpaper.image` | A file name in the same folder, or an `http`/`https` URL. `null` is the built-in dark background. |
 | `wallpaper.dim` | Black overlay on the picture. `0` leaves it alone, `1` is black. |

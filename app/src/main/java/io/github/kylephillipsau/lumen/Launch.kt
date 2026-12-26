@@ -4,9 +4,11 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.StrictMode
 import android.provider.Settings
 import android.util.Log
 import android.widget.Toast
+import io.github.kylephillipsau.lumen.data.VLC_PACKAGE
 import io.github.kylephillipsau.lumen.data.WatchNextItem
 import io.github.kylephillipsau.lumen.data.headline
 
@@ -43,7 +45,34 @@ fun Context.launchApp(packageName: String, label: String) {
     startOrToast(intent, label)
 }
 
+/**
+ * Opens the file itself in VLC's player. VLC's own Watch Next link looks the video up in a job
+ * that its activity cancels by closing, so often nothing plays (seen in 3.7.2).
+ */
+private fun Context.launchVlcFile(item: WatchNextItem): Boolean {
+    val file = item.contentId?.let(Uri::parse)?.takeIf { it.scheme != null } ?: return false
+    val intent = Intent(Intent.ACTION_VIEW)
+        .setDataAndType(file, "video/*")
+        .setPackage(VLC_PACKAGE)
+        .putExtra("position", item.positionMillis)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    // Android forbids passing file:// addresses, since the other app may not be able to read
+    // them. This one came from VLC.
+    val policy = StrictMode.getVmPolicy()
+    StrictMode.setVmPolicy(StrictMode.VmPolicy.Builder().build())
+    return try {
+        startActivity(intent)
+        true
+    } catch (e: ActivityNotFoundException) {
+        Log.w(TAG, "VLC can't open $file", e)
+        false
+    } finally {
+        StrictMode.setVmPolicy(policy)
+    }
+}
+
 fun Context.launchWatchNext(item: WatchNextItem) {
+    if (item.packageName == VLC_PACKAGE && launchVlcFile(item)) return
     val uri = item.intentUri
     if (uri.isNullOrBlank()) {
         Log.w(TAG, "Watch Next row ${item.id} has no intent")

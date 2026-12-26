@@ -1,6 +1,7 @@
 <resources>
     <string name="app_name">Lumen</string>
     <string name="continue_watching">Continue watching</string>
+    <string name="vlc">VLC</string>
     <string name="new_videos">New videos</string>
     <string name="all_apps">All apps</string>
     <string name="update_to">Update Lumen to %1$s</string>

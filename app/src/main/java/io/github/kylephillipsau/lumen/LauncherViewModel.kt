@@ -19,8 +19,10 @@ import io.github.kylephillipsau.lumen.data.ConfigStore
 import io.github.kylephillipsau.lumen.data.LumenConfig
 import io.github.kylephillipsau.lumen.data.NewVideosRepository
 import io.github.kylephillipsau.lumen.data.READ_TV_LISTINGS
+import io.github.kylephillipsau.lumen.data.VLC_PACKAGE
 import io.github.kylephillipsau.lumen.data.WatchNextItem
 import io.github.kylephillipsau.lumen.data.WatchNextRepository
+import io.github.kylephillipsau.lumen.data.vlcRow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -89,7 +91,11 @@ class LauncherViewModel(app: android.app.Application) : AndroidViewModel(app) {
             !cw.enabled -> emptyList()
             cw.apps.isEmpty() -> items
             else -> items.filter { it.packageName in cw.apps }
-        }.take(MAX_CONTINUE_WATCHING)
+        }.filter { it.packageName != VLC_PACKAGE }.take(MAX_CONTINUE_WATCHING)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val vlc: StateFlow<List<WatchNextItem>> = combine(_watch, config) { items, cfg ->
+        if (cfg.vlc.enabled) vlcRow(items).take(MAX_CONTINUE_WATCHING) else emptyList()
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val newVideos: StateFlow<List<WatchNextItem>> = combine(_videos, config) { items, cfg ->
@@ -246,7 +252,7 @@ class LauncherViewModel(app: android.app.Application) : AndroidViewModel(app) {
     private companion object {
         const val TAG = "Lumen"
 
-        /** VLC adds every video it finds, which can be hundreds, and each one loads artwork. */
+        /** Some apps never clear old entries, and each one loads artwork. */
         const val MAX_CONTINUE_WATCHING = 30
 
         /** Home-row order the first time there is no config file. */

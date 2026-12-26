@@ -99,7 +99,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private enum class HomeZone { None, Watch, Videos, Apps }
+private enum class HomeZone { None, Watch, Vlc, Videos, Apps }
 
 private const val HeroWidthFraction = 0.62f
 private const val HeroHeightFraction = 0.66f
@@ -155,6 +155,7 @@ internal fun LumenScreen(
     val favorites by vm.favoriteApps.collectAsStateWithLifecycle()
     val programs by vm.continueWatching.collectAsStateWithLifecycle()
     val update by vm.update.collectAsStateWithLifecycle()
+    val vlc by vm.vlc.collectAsStateWithLifecycle()
     val videos by vm.newVideos.collectAsStateWithLifecycle()
     val hasPermission by vm.hasListingsPermission.collectAsStateWithLifecycle()
     val watchReady by vm.watchReady.collectAsStateWithLifecycle()
@@ -172,15 +173,31 @@ internal fun LumenScreen(
     var zone by remember { mutableStateOf(HomeZone.None) }
     var focusedWatchId by remember { mutableStateOf<Long?>(null) }
 
-    // Continue watching and New videos share one place on screen, so the art
-    // above keeps its room. This is the one asked for, if it has anything.
-    var wantedRow by remember { mutableStateOf(HomeZone.Watch) }
+    // Continue watching, VLC and New videos share one place on screen, so the art
+    // above keeps its room. This is the one asked for. Null is the first.
+    var wantedRow by remember { mutableStateOf<HomeZone?>(null) }
     var rowTarget by remember { mutableStateOf<Long?>(null) }
     var focusRow by remember { mutableStateOf(false) }
     val lastFocused = remember { mutableMapOf<HomeZone, Long?>() }
 
     val cwState = rememberLazyListState()
+    val vlcState = rememberLazyListState()
     val videoState = rememberLazyListState()
+    val itemsOf = { zone: HomeZone? ->
+        when (zone) {
+            HomeZone.Watch -> programs
+            HomeZone.Vlc -> vlc
+            HomeZone.Videos -> videos
+            else -> emptyList()
+        }
+    }
+    val stateOf = { zone: HomeZone? ->
+        when (zone) {
+            HomeZone.Vlc -> vlcState
+            HomeZone.Videos -> videoState
+            else -> cwState
+        }
+    }
     val appState = rememberLazyListState()
     val firstFocus = remember { FocusRequester() }
     val firstAppFocus = remember { FocusRequester() }
@@ -189,6 +206,12 @@ internal fun LumenScreen(
     val showWatchRow = config.continueWatching.enabled && (programs.isNotEmpty() || !hasPermission)
     val rows = buildList {
         if (showWatchRow) add(HomeZone.Watch)
+        if (vlc.isNotEmpty()) {
+            // Whichever was used last goes on top. Both lists are newest first.
+            val newer = programs.isNotEmpty() &&
+                vlc.first().lastEngagementMillis > programs.first().lastEngagementMillis
+            add(if (newer) 0 else size, HomeZone.Vlc)
+        }
         if (videos.isNotEmpty()) add(HomeZone.Videos)
     }
     val row = if (wantedRow in rows) wantedRow else rows.firstOrNull()
@@ -205,7 +228,7 @@ internal fun LumenScreen(
         returnToAllApps = false
         armAllApps = false
         zone = HomeZone.None
-        wantedRow = HomeZone.Watch
+        wantedRow = null
         rowTarget = null
         focusRow = false
         lastFocused.clear()
@@ -215,20 +238,25 @@ internal fun LumenScreen(
     // Scroll before requesting focus. An off-screen lazy item throws.
     LaunchedEffect(pendingHomeFocus, watchReady, appsReady, showAllApps) {
         if (!pendingHomeFocus || !watchReady || !appsReady || showAllApps) return@LaunchedEffect
-        if (row == HomeZone.Watch && programs.isNotEmpty()) cwState.scrollToStart()
-        if (row == HomeZone.Videos) videoState.scrollToStart()
+        if (itemsOf(row).isNotEmpty()) stateOf(row).scrollToStart()
         appState.scrollToStart()
         withFrameNanos { }
         val homeIsEmpty = row == null && favorites.isEmpty() && config.dashboard.isNullOrBlank()
         val target = if (homeIsEmpty) allAppsFocus else firstFocus
         target.focusWhenReady()
+        // A card that already had focus doesn't report it again, and the hero would stay hidden.
+        val first = itemsOf(row).firstOrNull()
+        if (zone == HomeZone.None && row != null && first != null) {
+            focusedWatchId = first.id
+            zone = row
+        }
         pendingHomeFocus = false
     }
 
     LaunchedEffect(focusRow, row) {
         if (!focusRow) return@LaunchedEffect
-        val items = if (row == HomeZone.Videos) videos else programs
-        val state = if (row == HomeZone.Videos) videoState else cwState
+        val items = itemsOf(row)
+        val state = stateOf(row)
         withFrameNanos { }
         val index = items.indexOfFirst { it.id == rowTarget }.coerceAtLeast(0)
         if (state.layoutInfo.visibleItemsInfo.none { it.index == index }) {
@@ -252,11 +280,7 @@ internal fun LumenScreen(
 
     Box(Modifier.fillMaxSize()) {
         Backdrop(config.wallpaper, filesVersion, vm.wallpaperDir)
-        val hero = when (zone) {
-            HomeZone.Watch -> programs.firstOrNull { it.id == focusedWatchId }
-            HomeZone.Videos -> videos.firstOrNull { it.id == focusedWatchId }
-            else -> null
-        }
+        val hero = itemsOf(zone).firstOrNull { it.id == focusedWatchId }
         if (hero != null) Hero(hero, zoom = if (zone == HomeZone.Videos) VideoArtZoom else 1f)
 
         if (showAllApps) {
@@ -279,11 +303,11 @@ internal fun LumenScreen(
             HomeRows(
                 config = config,
                 favorites = favorites,
-                items = if (row == HomeZone.Videos) videos else programs,
+                items = itemsOf(row),
                 hasPermission = hasPermission,
                 rows = rows,
                 row = row,
-                rowState = if (row == HomeZone.Videos) videoState else cwState,
+                rowState = stateOf(row),
                 rowTarget = rowTarget,
                 onSwitchRow = switchRow,
                 appState = appState,
@@ -670,7 +694,7 @@ private fun Clock() {
     )
 }
 
-/** Names the row on show. With two rows, the other one's name can be clicked. */
+/** Names the row on show. With several rows, the other names can be clicked. */
 @Composable
 private fun RowTitles(rows: List<HomeZone>, row: HomeZone, onPick: (HomeZone) -> Unit) {
     val pick by rememberUpdatedState(onPick)
@@ -681,7 +705,11 @@ private fun RowTitles(rows: List<HomeZone>, row: HomeZone, onPick: (HomeZone) ->
         rows.forEach { zone ->
             Text(
                 text = stringResource(
-                    if (zone == HomeZone.Videos) R.string.new_videos else R.string.continue_watching,
+                    when (zone) {
+                        HomeZone.Vlc -> R.string.vlc
+                        HomeZone.Videos -> R.string.new_videos
+                        else -> R.string.continue_watching
+                    },
                 ),
                 modifier = Modifier.pointerInput(zone) { detectTapGestures { pick(zone) } },
                 color = if (zone == row) LumenColors.InkMuted else LumenColors.InkDim,

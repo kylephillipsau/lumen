@@ -31,6 +31,11 @@ data class ContinueWatchingConfig(
 )
 
 @Serializable
+data class VlcConfig(
+    val enabled: Boolean = true,
+)
+
+@Serializable
 data class NewVideosConfig(
     val enabled: Boolean = true,
 )
@@ -42,6 +47,8 @@ data class LumenConfig(
     /** Packages left out of All apps. */
     val hidden: List<String> = emptyList(),
     val continueWatching: ContinueWatchingConfig = ContinueWatchingConfig(),
+    /** VLC's part-watched files, in a row of their own. */
+    val vlc: VlcConfig = VlcConfig(),
     /** SmartTube's new uploads, under Continue watching. */
     val newVideos: NewVideosConfig = NewVideosConfig(),
     val wallpaper: WallpaperConfig = WallpaperConfig(),

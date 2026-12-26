@@ -24,6 +24,8 @@ data class WatchNextItem(
     val positionMillis: Long,
     val durationMillis: Long,
     val lastEngagementMillis: Long,
+    /** The publisher's own id. VLC puts the file's address here. */
+    val contentId: String? = null,
 )
 
 fun WatchNextItem.headline(): String =
@@ -104,6 +106,7 @@ class WatchNextRepository(private val context: Context) {
                     positionMillis = cols.long("last_playback_position_millis"),
                     durationMillis = cols.long("duration_millis"),
                     lastEngagementMillis = cols.long("last_engagement_time_utc_millis"),
+                    contentId = cols.string("content_id"),
                 )
             } while (rows.moveToNext())
 
