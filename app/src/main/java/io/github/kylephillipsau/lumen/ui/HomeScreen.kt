@@ -7,7 +7,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -22,23 +21,24 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
@@ -50,8 +50,6 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -67,6 +65,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -81,7 +80,8 @@ import io.github.kylephillipsau.lumen.LauncherViewModel
 import io.github.kylephillipsau.lumen.R
 import io.github.kylephillipsau.lumen.UpdateState
 import io.github.kylephillipsau.lumen.data.AppEntry
-import io.github.kylephillipsau.lumen.data.LumenConfig
+import io.github.kylephillipsau.lumen.data.HomeRow
+import io.github.kylephillipsau.lumen.data.RowKind
 import io.github.kylephillipsau.lumen.data.WallpaperConfig
 import io.github.kylephillipsau.lumen.data.WatchNextItem
 import io.github.kylephillipsau.lumen.data.cardImage
@@ -93,13 +93,13 @@ import io.github.kylephillipsau.lumen.launchWatchNext
 import io.github.kylephillipsau.lumen.openDashboard
 import io.github.kylephillipsau.lumen.openAppInfo
 import io.github.kylephillipsau.lumen.uninstallApp
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-
-private enum class HomeZone { None, Watch, Vlc, Videos, Apps }
 
 private const val HeroWidthFraction = 0.62f
 private const val HeroHeightFraction = 0.66f
@@ -109,19 +109,32 @@ private const val VideoArtZoom = 1.07f
 
 private val ScreenMargin = 48.dp
 
-internal val WatchCardWidth = 208.dp
-internal val WatchCardHeight = WatchCardWidth * 9f / 16f
+/** Room for the first row and the apps, with the Explore heading showing under them. */
+private val RowsHeight = 308.dp
 
-/**
- * On a leanback device Foundation parks the focused card 30% from the left,
- * so this row slides on every press. An empty spec is the documented opt-out:
- * scroll only when the card would leave the row.
- */
+private val LastRowRoom = 150.dp
+
+private const val AppsKey = "apps"
+private const val AllAppsId = "all-apps"
+private const val DashboardId = "dashboard"
+private const val PermissionId = "permission"
+
+private val WatchCardWidth = 208.dp
+
+/** As tall as a landscape card and its title would be, so both kinds of row fit the page. */
+private val PosterCardWidth = 104.dp
+
+private const val Landscape = 16f / 9f
+private const val Portrait = 2f / 3f
+
+/** The page is scrolled by [LumenScreen] to whole rows, not by the card taking focus. */
 @OptIn(ExperimentalFoundationApi::class)
-private object DefaultBringIntoViewSpec : BringIntoViewSpec
+private object StillBringIntoViewSpec : BringIntoViewSpec {
+    override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float = 0f
+}
 
 /**
- * The app row runs to the screen edges and insets its content instead. The default spec
+ * Rows run to the screen edges and inset their content instead. The default spec
  * only scrolls a card to the edge, so going back to the first one lost the margin.
  */
 @OptIn(ExperimentalFoundationApi::class)
@@ -137,14 +150,12 @@ private class MarginBringIntoViewSpec(private val margin: Float) : BringIntoView
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
-private val HomeBringIntoViewSpec = KeysOnlyBringIntoViewSpec(DefaultBringIntoViewSpec)
-
 private sealed interface MenuRequest {
     data class Favorite(val app: AppEntry) : MenuRequest
     data class Grid(val app: AppEntry) : MenuRequest
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun LumenScreen(
     vm: LauncherViewModel,
@@ -153,10 +164,10 @@ internal fun LumenScreen(
     val config by vm.config.collectAsStateWithLifecycle()
     val filesVersion by vm.filesVersion.collectAsStateWithLifecycle()
     val favorites by vm.favoriteApps.collectAsStateWithLifecycle()
-    val programs by vm.continueWatching.collectAsStateWithLifecycle()
+    val resume by vm.resume.collectAsStateWithLifecycle()
+    val explore by vm.explore.collectAsStateWithLifecycle()
+    val appLabels by vm.appLabels.collectAsStateWithLifecycle()
     val update by vm.update.collectAsStateWithLifecycle()
-    val vlc by vm.vlc.collectAsStateWithLifecycle()
-    val videos by vm.newVideos.collectAsStateWithLifecycle()
     val hasPermission by vm.hasListingsPermission.collectAsStateWithLifecycle()
     val watchReady by vm.watchReady.collectAsStateWithLifecycle()
     val appsReady by vm.appsReady.collectAsStateWithLifecycle()
@@ -168,167 +179,204 @@ internal fun LumenScreen(
     var showAllApps by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf<MenuRequest?>(null) }
     var pendingHomeFocus by remember { mutableStateOf(true) }
-    var returnToAllApps by remember { mutableStateOf(false) }
-    var armAllApps by remember { mutableStateOf(false) }
-    var zone by remember { mutableStateOf(HomeZone.None) }
-    var focusedWatchId by remember { mutableStateOf<Long?>(null) }
 
-    // Continue watching, VLC and New videos share one place on screen, so the art
-    // above keeps its room. This is the one asked for. Null is the first.
-    var wantedRow by remember { mutableStateOf<HomeZone?>(null) }
-    var rowTarget by remember { mutableStateOf<Long?>(null) }
-    var focusRow by remember { mutableStateOf(false) }
-    val lastFocused = remember { mutableMapOf<HomeZone, Long?>() }
-
-    val cwState = rememberLazyListState()
-    val vlcState = rememberLazyListState()
-    val videoState = rememberLazyListState()
-    val itemsOf = { zone: HomeZone? ->
-        when (zone) {
-            HomeZone.Watch -> programs
-            HomeZone.Vlc -> vlc
-            HomeZone.Videos -> videos
-            else -> emptyList()
+    // The app used last goes above the apps. Everything else is under Explore.
+    val askFirst = !hasPermission && config.continueWatching.enabled
+    val top = if (askFirst) HomeRow(PermissionId, "", RowKind.Permission) else resume.firstOrNull()
+    val below = (if (askFirst) resume else resume.drop(1)) + explore
+    val rows = listOfNotNull(top) + below
+    val order = listOfNotNull(top?.key) + AppsKey + below.map { it.key }
+    val appIds = favorites.map { it.packageName } +
+        listOfNotNull(DashboardId.takeUnless { config.dashboard.isNullOrBlank() }, AllAppsId)
+    val idsOf = { key: String ->
+        when (key) {
+            AppsKey -> appIds
+            PermissionId -> listOf(PermissionId)
+            else -> rows.firstOrNull { it.key == key }?.items.orEmpty().map { it.id.toString() }
         }
     }
-    val stateOf = { zone: HomeZone? ->
-        when (zone) {
-            HomeZone.Vlc -> vlcState
-            HomeZone.Videos -> videoState
-            else -> cwState
-        }
-    }
-    val appState = rememberLazyListState()
-    val firstFocus = remember { FocusRequester() }
-    val firstAppFocus = remember { FocusRequester() }
-    val allAppsFocus = remember { FocusRequester() }
 
-    val showWatchRow = config.continueWatching.enabled && (programs.isNotEmpty() || !hasPermission)
-    val rows = buildList {
-        if (showWatchRow) add(HomeZone.Watch)
-        if (vlc.isNotEmpty()) {
-            // Whichever was used last goes on top. Both lists are newest first.
-            val newer = programs.isNotEmpty() &&
-                vlc.first().lastEngagementMillis > programs.first().lastEngagementMillis
-            add(if (newer) 0 else size, HomeZone.Vlc)
-        }
-        if (videos.isNotEmpty()) add(HomeZone.Videos)
+    val scope = rememberCoroutineScope()
+    val page = rememberLazyListState()
+    // New ones on each press of Home, which puts every row back at its start.
+    val rowStates = remember(homeNonce) { HashMap<String, LazyListState>() }
+    val requesters = remember { HashMap<String, FocusRequester>() }
+    val stateOf = { key: String -> rowStates.getOrPut(key) { LazyListState() } }
+    val requesterOf = { key: String -> requesters.getOrPut(key) { FocusRequester() } }
+
+    /** The row in use, and the card used last in each. */
+    var active by remember { mutableStateOf<String?>(null) }
+    val lastUsed = remember { mutableStateMapOf<String, String>() }
+    val targetOf = { key: String ->
+        val ids = idsOf(key)
+        lastUsed[key]?.takeIf { it in ids } ?: ids.firstOrNull()
     }
-    val row = if (wantedRow in rows) wantedRow else rows.firstOrNull()
-    val switchRow = { next: HomeZone ->
-        rowTarget = lastFocused[next]
-        wantedRow = next
-        focusRow = true
+    // Whether the first row is in use. If so, it stays that way when another app becomes first.
+    var atTop by remember { mutableStateOf(true) }
+    var move by remember { mutableStateOf<Job?>(null) }
+
+    // The first row and the apps share the resting position. Rows below come up under the art.
+    val restOf = { key: String -> order.indexOf(key).takeIf { it > order.indexOf(AppsKey) } ?: 0 }
+
+    val goTo = { key: String, animate: Boolean ->
+        move?.cancel()
+        active = key
+        atTop = key == order.first()
+        move = scope.launch {
+            launch { if (animate) page.animateScrollToItem(restOf(key)) else page.scrollToItem(restOf(key)) }
+            val state = stateOf(key)
+            val index = idsOf(key).indexOf(targetOf(key)).coerceAtLeast(0)
+            state.bringItemIntoView(index)
+            requesterOf(key).focusWhenReady(frames = 30)
+        }
+    }
+    val onFocused = { key: String, id: String ->
+        lastUsed[key] = id
+        // On quick presses, a row already passed can report its focus late.
+        if (move?.isActive != true || InputMode.pointer) {
+            active = key
+            atTop = key == order.first()
+        }
+        // The wheel can leave the page anywhere. The next key press lines it up again.
+        if (!InputMode.pointer && move?.isActive != true) {
+            scope.launch { page.animateScrollToItem(restOf(key)) }
+        }
     }
 
     LaunchedEffect(homeNonce) {
         if (homeNonce == 0) return@LaunchedEffect
         showAllApps = false
         menu = null
-        returnToAllApps = false
-        armAllApps = false
-        zone = HomeZone.None
-        wantedRow = null
-        rowTarget = null
-        focusRow = false
-        lastFocused.clear()
+        lastUsed.clear()
         pendingHomeFocus = true
     }
 
-    // Scroll before requesting focus. An off-screen lazy item throws.
     LaunchedEffect(pendingHomeFocus, watchReady, appsReady, showAllApps) {
         if (!pendingHomeFocus || !watchReady || !appsReady || showAllApps) return@LaunchedEffect
-        if (itemsOf(row).isNotEmpty()) stateOf(row).scrollToStart()
-        appState.scrollToStart()
-        withFrameNanos { }
-        val homeIsEmpty = row == null && favorites.isEmpty() && config.dashboard.isNullOrBlank()
-        val target = if (homeIsEmpty) allAppsFocus else firstFocus
-        target.focusWhenReady()
-        // A card that already had focus doesn't report it again, and the hero would stay hidden.
-        val first = itemsOf(row).firstOrNull()
-        if (zone == HomeZone.None && row != null && first != null) {
-            focusedWatchId = first.id
-            zone = row
-        }
+        // Android gives focus to some card before the rows are in. That wasn't a choice.
+        lastUsed.clear()
+        goTo(order.first(), false)
         pendingHomeFocus = false
     }
 
-    LaunchedEffect(focusRow, row) {
-        if (!focusRow) return@LaunchedEffect
-        val items = itemsOf(row)
-        val state = stateOf(row)
-        withFrameNanos { }
-        val index = items.indexOfFirst { it.id == rowTarget }.coerceAtLeast(0)
-        if (state.layoutInfo.visibleItemsInfo.none { it.index == index }) {
-            runCatching { state.scrollToItem(index) }
-            withFrameNanos { }
+    // Rows come and go while the screen is up, and coming back from an app can change the first.
+    var shown by remember { mutableStateOf(order) }
+    LaunchedEffect(order) {
+        val before = shown
+        shown = order
+        val key = active
+        if (pendingHomeFocus || showAllApps || key == null || before == order) return@LaunchedEffect
+        when {
+            atTop -> if (before.first() != order.first()) goTo(order.first(), false)
+            key !in order -> goTo(order.first(), false)
+            before.indexOf(key) != order.indexOf(key) -> goTo(key, false)
         }
-        firstFocus.focusWhenReady()
-        focusRow = false
-    }
-
-    LaunchedEffect(returnToAllApps, showAllApps) {
-        if (!returnToAllApps || showAllApps) return@LaunchedEffect
-        // Attach the requester only for this move. Leaving it on the tile makes
-        // Down from Continue watching land there instead of the nearest app.
-        armAllApps = true
-        withFrameNanos { }
-        allAppsFocus.focusWhenReady()
-        returnToAllApps = false
-        armAllApps = false
     }
 
     Box(Modifier.fillMaxSize()) {
         Backdrop(config.wallpaper, filesVersion, vm.wallpaperDir)
-        val hero = itemsOf(zone).firstOrNull { it.id == focusedWatchId }
-        if (hero != null) Hero(hero, zoom = if (zone == HomeZone.Videos) VideoArtZoom else 1f)
+        val heroRow = rows.firstOrNull { it.key == active }
+        val hero = heroRow?.items?.firstOrNull { it.id.toString() == targetOf(heroRow.key) }
+        if (hero != null) Hero(hero, zoom = if (heroRow.kind == RowKind.Videos) VideoArtZoom else 1f)
 
+        val openApp = { app: AppEntry ->
+            vm.noteOpened(app.packageName)
+            context.launchApp(app.packageName, app.label)
+        }
         if (showAllApps) {
             val closeAllApps = {
-                // Arm before the rows compose, so the All apps tile is attached
-                // on the first frame and can take focus as the row is entered.
-                armAllApps = true
                 showAllApps = false
-                returnToAllApps = true
+                lastUsed[AppsKey] = AllAppsId
+                goTo(AppsKey, false)
             }
             AllAppsScreen(
                 apps = gridApps,
                 hidden = hiddenApps,
-                onOpen = { context.launchApp(it.packageName, it.label) },
+                onOpen = openApp,
                 onLongPress = { menu = MenuRequest.Grid(it) },
                 onBack = closeAllApps,
             )
             BackHandler(enabled = menu == null, onBack = closeAllApps)
         } else {
-            HomeRows(
-                config = config,
-                favorites = favorites,
-                items = itemsOf(row),
-                hasPermission = hasPermission,
-                rows = rows,
-                row = row,
-                rowState = stateOf(row),
-                rowTarget = rowTarget,
-                onSwitchRow = switchRow,
-                appState = appState,
-                firstFocus = firstFocus,
-                firstAppFocus = firstAppFocus,
-                allAppsFocus = allAppsFocus,
-                armAllApps = armAllApps,
-                onWatchFocus = { id ->
-                    focusedWatchId = id
-                    zone = row ?: HomeZone.None
-                    if (row != null) lastFocused[row] = id
-                },
-                onAppFocus = { zone = HomeZone.Apps },
-                onOpenProgram = { context.launchWatchNext(it) },
-                onOpenApp = { context.launchApp(it.packageName, it.label) },
-                onLongPressApp = { menu = MenuRequest.Favorite(it) },
-                onAllApps = { showAllApps = true },
-                update = update,
-                onUpdate = vm::installUpdate,
-                onRequestPermission = onRequestPermission,
-            )
+            Column(Modifier.fillMaxSize()) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(top = 27.dp, end = ScreenMargin),
+                    horizontalArrangement = Arrangement.spacedBy(20.dp, Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (update != UpdateState.None) {
+                        UpdateButton(update, down = requesterOf(order.first()), onUpdate = vm::installUpdate)
+                    }
+                    if (config.clock) Clock()
+                }
+                Spacer(Modifier.weight(1f))
+                CompositionLocalProvider(LocalBringIntoViewSpec provides StillBringIntoViewSpec) {
+                    LazyColumn(
+                        state = page,
+                        modifier = Modifier.fillMaxWidth().height(RowsHeight),
+                        // Enough for the last row to come up under the art like the others.
+                        contentPadding = PaddingValues(bottom = if (below.isEmpty()) 27.dp else LastRowRoom),
+                    ) {
+                        items(order, key = { it }) { key ->
+                            val row = rows.firstOrNull { it.key == key }
+                            Column(
+                                Modifier.padding(bottom = 16.dp).onPreviewKeyEvent { event ->
+                                    val step = when (event.key) {
+                                        Key.DirectionDown -> 1
+                                        Key.DirectionUp -> -1
+                                        else -> 0
+                                    }
+                                    // Quick presses count from the row being moved to.
+                                    val from = active.takeIf { move?.isActive == true } ?: key
+                                    val at = order.indexOf(from)
+                                    val next = order.getOrNull(at + step)
+                                    when {
+                                        step == 0 || event.type != KeyEventType.KeyDown -> false
+                                        next != null -> {
+                                            goTo(next, true)
+                                            true
+                                        }
+                                        // Up from the first row reaches the Update button.
+                                        else -> step > 0
+                                    }
+                                },
+                            ) {
+                                if (key == below.firstOrNull()?.key) ExploreHeading()
+                                if (row == null) {
+                                    AppRow(
+                                        favorites = favorites,
+                                        dashboard = config.dashboard,
+                                        state = stateOf(key),
+                                        target = targetOf(key),
+                                        requester = requesterOf(key),
+                                        onOpen = openApp,
+                                        onLongPress = { menu = MenuRequest.Favorite(it) },
+                                        onAllApps = { showAllApps = true },
+                                        onFocused = { onFocused(key, it) },
+                                    )
+                                } else {
+                                    WatchRow(
+                                        row = row,
+                                        title = row.title(appLabels[row.packageName]),
+                                        prefetch = row == top,
+                                        state = stateOf(key),
+                                        target = targetOf(key),
+                                        requester = requesterOf(key),
+                                        onOpen = {
+                                            vm.noteOpened(it.packageName)
+                                            context.launchWatchNext(it)
+                                        },
+                                        onRequestPermission = onRequestPermission,
+                                        onFocused = { onFocused(key, it) },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             BackHandler(enabled = menu == null) { }
         }
     }
@@ -386,100 +434,6 @@ internal fun LumenScreen(
             )
         }
         null -> Unit
-    }
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun HomeRows(
-    config: LumenConfig,
-    favorites: List<AppEntry>,
-    items: List<WatchNextItem>,
-    hasPermission: Boolean,
-    rows: List<HomeZone>,
-    row: HomeZone?,
-    rowState: LazyListState,
-    rowTarget: Long?,
-    onSwitchRow: (HomeZone) -> Unit,
-    appState: LazyListState,
-    firstFocus: FocusRequester,
-    firstAppFocus: FocusRequester,
-    allAppsFocus: FocusRequester,
-    armAllApps: Boolean,
-    onWatchFocus: (Long?) -> Unit,
-    onAppFocus: () -> Unit,
-    onOpenProgram: (WatchNextItem) -> Unit,
-    onOpenApp: (AppEntry) -> Unit,
-    onLongPressApp: (AppEntry) -> Unit,
-    onAllApps: () -> Unit,
-    update: UpdateState,
-    onUpdate: () -> Unit,
-    onRequestPermission: () -> Unit,
-) {
-    CompositionLocalProvider(LocalBringIntoViewSpec provides HomeBringIntoViewSpec) {
-        Column(Modifier.fillMaxSize().padding(bottom = 27.dp)) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(top = 27.dp, end = 48.dp),
-                horizontalArrangement = Arrangement.spacedBy(20.dp, Alignment.End),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (update != UpdateState.None) UpdateButton(update, onUpdate)
-                if (config.clock) Clock()
-            }
-            Spacer(Modifier.weight(1f))
-            if (row != null) {
-                RowTitles(rows = rows, row = row, onPick = onSwitchRow)
-                // Keyed, so the two rows never share cards or focus.
-                key(row) {
-                    WatchRow(
-                        programs = items,
-                        hasPermission = hasPermission,
-                        state = rowState,
-                        targetId = rowTarget,
-                        modifier = Modifier.onPreviewKeyEvent { event ->
-                            val step = when (event.key) {
-                                Key.DirectionDown -> 1
-                                Key.DirectionUp -> -1
-                                else -> 0
-                            }
-                            val next = if (step == 0) null else rows.getOrNull(rows.indexOf(row) + step)
-                            if (next == null || event.type != KeyEventType.KeyDown) {
-                                false
-                            } else {
-                                onSwitchRow(next)
-                                true
-                            }
-                        },
-                        firstFocus = firstFocus,
-                        downFocus = if (favorites.isEmpty() && config.dashboard.isNullOrBlank()) {
-                            allAppsFocus
-                        } else {
-                            firstAppFocus
-                        },
-                        onOpen = onOpenProgram,
-                        onRequestPermission = onRequestPermission,
-                        onWatchFocus = onWatchFocus,
-                    )
-                }
-                Spacer(Modifier.height(16.dp))
-            }
-            AppRow(
-                favorites = favorites,
-                dashboard = config.dashboard,
-                state = appState,
-                firstFocus = firstFocus,
-                firstAppFocus = firstAppFocus,
-                allAppsFocus = allAppsFocus,
-                armAllApps = armAllApps,
-                focusFirstHere = row == null,
-                onOpen = onOpenApp,
-                onLongPress = onLongPressApp,
-                onAllApps = onAllApps,
-                onFocused = onAppFocus,
-            )
-        }
     }
 }
 
@@ -640,10 +594,10 @@ private fun WatchNextItem.metaLine(): String {
 
 /** Beside the clock, because the end of the app row can be off screen. Up reaches it. */
 @Composable
-private fun UpdateButton(update: UpdateState, onUpdate: () -> Unit) {
+private fun UpdateButton(update: UpdateState, down: FocusRequester, onUpdate: () -> Unit) {
     Surface(
         onClick = onUpdate,
-        modifier = Modifier.mouseClickable(onClick = onUpdate),
+        modifier = Modifier.focusProperties { this.down = down }.mouseClickable(onClick = onUpdate),
         shape = ClickableSurfaceDefaults.shape(CardCorner),
         colors = ClickableSurfaceDefaults.colors(
             containerColor = LumenColors.Raised,
@@ -694,106 +648,124 @@ private fun Clock() {
     )
 }
 
-/** Names the row on show. With several rows, the other names can be clicked. */
 @Composable
-private fun RowTitles(rows: List<HomeZone>, row: HomeZone, onPick: (HomeZone) -> Unit) {
-    val pick by rememberUpdatedState(onPick)
-    Row(
-        modifier = Modifier.padding(start = 48.dp, bottom = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(20.dp),
-    ) {
-        rows.forEach { zone ->
-            Text(
-                text = stringResource(
-                    when (zone) {
-                        HomeZone.Vlc -> R.string.vlc
-                        HomeZone.Videos -> R.string.new_videos
-                        else -> R.string.continue_watching
-                    },
-                ),
-                modifier = Modifier.pointerInput(zone) { detectTapGestures { pick(zone) } },
-                color = if (zone == row) LumenColors.InkMuted else LumenColors.InkDim,
-                fontSize = 14.sp,
-            )
-        }
+private fun ExploreHeading() {
+    Text(
+        text = stringResource(R.string.explore),
+        modifier = Modifier.padding(start = ScreenMargin, bottom = 10.dp),
+        color = LumenColors.Ink,
+        fontSize = 20.sp,
+        fontWeight = FontWeight.Medium,
+    )
+}
+
+/** What the row holds and whose it is, such as "Continue watching · Jellyfin". */
+@Composable
+private fun HomeRow.title(app: String?): String {
+    val what = when (kind) {
+        RowKind.Permission -> return stringResource(R.string.continue_watching)
+        RowKind.Resume -> stringResource(R.string.continue_watching)
+        RowKind.Videos -> stringResource(R.string.new_videos)
+        RowKind.Channel -> name
+    }
+    return when {
+        what == null -> app ?: packageName
+        app == null || app == what -> what
+        else -> stringResource(R.string.row_of_app, what, app)
     }
 }
 
-@OptIn(ExperimentalComposeUiApi::class)
+/** A row of cards from edge to edge. Left and Right stop at its ends instead of leaving it. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun WatchRow(
-    programs: List<WatchNextItem>,
-    hasPermission: Boolean,
-    state: LazyListState,
-    targetId: Long?,
-    modifier: Modifier,
-    firstFocus: FocusRequester,
-    downFocus: FocusRequester,
-    onOpen: (WatchNextItem) -> Unit,
-    onRequestPermission: () -> Unit,
-    onWatchFocus: (Long?) -> Unit,
-) {
-    val context = LocalContext.current
-    val cardSize = rememberPxSize(WatchCardWidth, WatchCardHeight)
-    val heroSize = rememberHeroArtSize()
-    LaunchedEffect(programs, cardSize, heroSize) {
-        // Hero size wins when both URLs match, so a small card decode cannot
-        // replace the art behind the title.
-        val queued = HashSet<String>()
-        for (item in programs) {
-            val hero = item.heroImage()
-            val card = item.cardImage()
-            if (hero != null && queued.add(hero)) prefetchArtwork(context, hero, heroSize)
-            if (card != null && queued.add(card)) prefetchArtwork(context, card, cardSize)
-        }
-    }
-    // The card to focus on arrival: the last one used in this row, or the first.
-    val target = programs.indexOfFirst { it.id == targetId }.coerceAtLeast(0)
-    Column(modifier) {
+private fun CardRow(state: LazyListState, spacing: Dp, content: LazyListScope.() -> Unit) {
+    val margin = with(LocalDensity.current) { ScreenMargin.toPx() }
+    val spec = remember(margin) { KeysOnlyBringIntoViewSpec(MarginBringIntoViewSpec(margin)) }
+    CompositionLocalProvider(LocalBringIntoViewSpec provides spec) {
         LazyRow(
             state = state,
-            // Outside the clip, so the end card stays inset. contentPadding sits
-            // inside the clip and the scroll pulls that space off screen.
-            modifier = Modifier.padding(horizontal = 48.dp).wheelScrollsRow(state).focusRestorer(),
-            horizontalArrangement = Arrangement.spacedBy(18.dp),
-        ) {
-            if (!hasPermission) {
-                item(key = "permission") {
-                    Box(Modifier.padding(vertical = 8.dp)) {
-                        PosterCard(
-                            onClick = onRequestPermission,
-                            modifier = Modifier.width(WatchCardWidth).focusProperties { down = downFocus },
-                            focusRequester = firstFocus,
-                            onFocusChange = { if (it) onWatchFocus(null) },
-                        ) {
-                            Text(
-                                text = stringResource(R.string.allow_continue_watching),
-                                modifier = Modifier.align(Alignment.Center).padding(12.dp),
-                                color = LumenColors.Ink,
-                                fontSize = 14.sp,
-                                textAlign = TextAlign.Center,
-                            )
-                        }
-                    }
-                }
-            } else {
-                itemsIndexed(
-                    programs,
-                    key = { _, item -> item.id },
-                    contentType = { _, _ -> "watch" },
-                ) { index, item ->
-                    Box(Modifier.padding(vertical = 8.dp)) {
-                        WatchCard(
-                            item = item,
-                            artSize = cardSize,
-                            focusRequester = if (index == target) firstFocus else null,
-                            downFocus = downFocus,
-                            onOpen = { onOpen(item) },
-                            onFocused = { onWatchFocus(item.id) },
-                        )
-                    }
+            modifier = Modifier.wheelScrollsRow(state),
+            contentPadding = PaddingValues(horizontal = ScreenMargin, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(spacing),
+            content = content,
+        )
+    }
+}
+
+private fun Modifier.stopAtEnds(first: Boolean, last: Boolean): Modifier = focusProperties {
+    if (first) left = FocusRequester.Cancel
+    if (last) right = FocusRequester.Cancel
+}
+
+@Composable
+private fun WatchRow(
+    row: HomeRow,
+    title: String,
+    prefetch: Boolean,
+    state: LazyListState,
+    target: String?,
+    requester: FocusRequester,
+    onOpen: (WatchNextItem) -> Unit,
+    onRequestPermission: () -> Unit,
+    onFocused: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    val items = row.items
+    val portrait = items.count { it.isPortrait } * 2 > items.size
+    val width = if (portrait) PosterCardWidth else WatchCardWidth
+    val shape = if (portrait) Portrait else Landscape
+    val cardSize = rememberPxSize(width, width / shape)
+    val heroSize = rememberHeroArtSize()
+    if (prefetch) {
+        LaunchedEffect(items, cardSize, heroSize) {
+            // Hero size wins when both URLs match, so a small card decode cannot
+            // replace the art behind the title.
+            val queued = HashSet<String>()
+            for (item in items) {
+                val hero = item.heroImage()
+                val card = item.cardImage()
+                if (hero != null && queued.add(hero)) prefetchArtwork(context, hero, heroSize)
+                if (card != null && queued.add(card)) prefetchArtwork(context, card, cardSize)
+            }
+        }
+    }
+    Text(
+        text = title,
+        modifier = Modifier.padding(start = ScreenMargin),
+        color = LumenColors.InkMuted,
+        fontSize = 14.sp,
+        maxLines = 1,
+    )
+    CardRow(state, spacing = 18.dp) {
+        if (row.kind == RowKind.Permission) {
+            item(key = PermissionId) {
+                PosterCard(
+                    onClick = onRequestPermission,
+                    modifier = Modifier.width(WatchCardWidth).stopAtEnds(first = true, last = true),
+                    focusRequester = requester,
+                    onFocusChange = { if (it) onFocused(PermissionId) },
+                ) {
+                    Text(
+                        text = stringResource(R.string.allow_continue_watching),
+                        modifier = Modifier.align(Alignment.Center).padding(12.dp),
+                        color = LumenColors.Ink,
+                        fontSize = 14.sp,
+                        textAlign = TextAlign.Center,
+                    )
                 }
             }
+        }
+        itemsIndexed(items, key = { _, item -> item.id }, contentType = { _, _ -> "watch" }) { index, item ->
+            val id = item.id.toString()
+            WatchCard(
+                item = item,
+                artSize = cardSize,
+                aspectRatio = shape,
+                modifier = Modifier.width(width).stopAtEnds(index == 0, index == items.lastIndex),
+                focusRequester = requester.takeIf { id == target },
+                onOpen = { onOpen(item) },
+                onFocused = { onFocused(id) },
+            )
         }
     }
 }
@@ -802,18 +774,18 @@ private fun WatchRow(
 private fun WatchCard(
     item: WatchNextItem,
     artSize: PxSize,
+    aspectRatio: Float,
+    modifier: Modifier,
     focusRequester: FocusRequester?,
-    downFocus: FocusRequester,
     onOpen: () -> Unit,
     onFocused: () -> Unit,
 ) {
     PosterCard(
         onClick = onOpen,
-        // Directional search in this row picks the last child. Point Down at the
-        // first favourite so Continue watching does not land on All apps.
-        modifier = Modifier.width(WatchCardWidth).focusProperties { down = downFocus },
+        modifier = modifier,
         focusRequester = focusRequester,
         onFocusChange = { if (it) onFocused() },
+        aspectRatio = aspectRatio,
     ) {
         val art = item.cardImage()
         if (art != null) {
@@ -855,86 +827,53 @@ private fun WatchCard(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun AppRow(
     favorites: List<AppEntry>,
     dashboard: String?,
     state: LazyListState,
-    firstFocus: FocusRequester,
-    firstAppFocus: FocusRequester,
-    allAppsFocus: FocusRequester,
-    armAllApps: Boolean,
-    focusFirstHere: Boolean,
+    target: String?,
+    requester: FocusRequester,
     onOpen: (AppEntry) -> Unit,
     onLongPress: (AppEntry) -> Unit,
     onAllApps: () -> Unit,
-    onFocused: () -> Unit,
+    onFocused: (String) -> Unit,
 ) {
-    // No focusRestorer here. Its enter handler redirects whichever child search
-    // found back to a saved child, and the first save was All apps.
-    val margin = with(LocalDensity.current) { ScreenMargin.toPx() }
-    val spec = remember(margin) { KeysOnlyBringIntoViewSpec(MarginBringIntoViewSpec(margin)) }
-    CompositionLocalProvider(LocalBringIntoViewSpec provides spec) {
-        LazyRow(
-            state = state,
-            modifier = Modifier.wheelScrollsRow(state),
-            contentPadding = PaddingValues(horizontal = ScreenMargin),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            itemsIndexed(favorites, key = { _, app -> app.packageName }) { index, app ->
-                Box(Modifier.padding(vertical = 8.dp)) {
-                    AppBanner(
-                        app = app,
-                        modifier = Modifier.width(144.dp),
-                        focusRequester = if (index == 0) {
-                            if (focusFirstHere) firstFocus else firstAppFocus
-                        } else {
-                            null
-                        },
-                        onClick = { onOpen(app) },
-                        onLongClick = { onLongPress(app) },
-                        onFocused = onFocused,
-                    )
+    val page = dashboard?.trim()?.takeIf { it.isNotEmpty() }
+    CardRow(state, spacing = 16.dp) {
+        itemsIndexed(favorites, key = { _, app -> app.packageName }) { index, app ->
+            AppBanner(
+                app = app,
+                modifier = Modifier.width(144.dp).stopAtEnds(first = index == 0, last = false),
+                focusRequester = requester.takeIf { app.packageName == target },
+                onClick = { onOpen(app) },
+                onLongClick = { onLongPress(app) },
+                onFocused = { onFocused(app.packageName) },
+            )
+        }
+        if (page != null) {
+            item(key = DashboardId) {
+                val context = LocalContext.current
+                PosterCard(
+                    onClick = { context.openDashboard(page) },
+                    modifier = Modifier.width(144.dp).stopAtEnds(first = favorites.isEmpty(), last = false),
+                    focusRequester = requester.takeIf { target == DashboardId },
+                    onFocusChange = { if (it) onFocused(DashboardId) },
+                ) {
+                    DashboardGlyph()
                 }
             }
-            val page = dashboard?.trim()?.takeIf { it.isNotEmpty() }
-            if (page != null) {
-                item(key = "dashboard") {
-                    val context = LocalContext.current
-                    Box(Modifier.padding(vertical = 8.dp)) {
-                        PosterCard(
-                            onClick = { context.openDashboard(page) },
-                            modifier = Modifier.width(144.dp),
-                            focusRequester = if (favorites.isNotEmpty()) {
-                                null
-                            } else if (focusFirstHere) {
-                                firstFocus
-                            } else {
-                                firstAppFocus
-                            },
-                            onFocusChange = { if (it) onFocused() },
-                        ) {
-                            DashboardGlyph()
-                        }
-                    }
-                }
-            }
-            item(key = "all-apps") {
-                Box(Modifier.padding(vertical = 8.dp)) {
-                    PosterCard(
-                        onClick = onAllApps,
-                        modifier = Modifier.width(144.dp),
-                        focusRequester = if (armAllApps || (favorites.isEmpty() && page == null)) {
-                            allAppsFocus
-                        } else {
-                            null
-                        },
-                        onFocusChange = { if (it) onFocused() },
-                    ) {
-                        AllAppsGlyph()
-                    }
-                }
+        }
+        item(key = AllAppsId) {
+            PosterCard(
+                onClick = onAllApps,
+                modifier = Modifier
+                    .width(144.dp)
+                    .stopAtEnds(first = favorites.isEmpty() && page == null, last = true),
+                focusRequester = requester.takeIf { target == AllAppsId },
+                onFocusChange = { if (it) onFocused(AllAppsId) },
+            ) {
+                AllAppsGlyph()
             }
         }
     }

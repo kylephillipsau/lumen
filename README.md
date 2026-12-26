@@ -1,15 +1,17 @@
 # Lumen
 
-A small Android TV launcher. Continue watching, a row of favourites, and everything else under All apps. The background is plain dark unless you give it a picture. Nothing in here is paid.
+A small Android TV launcher. Continue watching, a row of favourites, things to explore, and everything else under All apps. The background is plain dark unless you give it a picture. Nothing in here is paid.
 
 Lumen is free software under the [GNU GPL v3](LICENSE).
 
 ## What it shows
 
-- **Continue watching**, from Android's Watch Next list. On this setup that list is filled by Jellyfin. Open a card to resume in the app that published it.
-- **VLC**, the files you haven't finished. Each series appears once, at the episode watched last, with names read from the file name. Whichever of VLC and Continue watching was used last comes first.
-- **New videos**, from SmartTube's Subscriptions. Press Down to move between these rows. It works without a Google account: see [SmartTube](#smarttube).
+- **Continue watching**, from Android's Watch Next list, for the app you opened last. The row is named after the app, such as "Continue watching · Jellyfin". VLC's row holds the files you haven't finished: each series appears once, at the episode watched last, with names read from the file name.
 - **Favourites**, in the order you set. Long-press a card to move it, take it off the row, or open its system app info.
+- **Explore**, under the favourites. Press Down for:
+  - Continue watching for your other apps.
+  - New videos from SmartTube's Subscriptions. It works without a Google account: see [SmartTube](#smarttube).
+  - What apps suggest on the home screen, such as Jellyfin's latest films and new episodes. The apps you opened last come first, and a title shows only once. Hiding an app hides its suggestions.
 - **All apps**, a six-column grid. Long-press to pin or unpin, hide, open app info, or uninstall. Hidden apps sit behind "Show hidden apps".
 - **Clock** in the top right, following the 12- or 24-hour setting.
 - **Wallpaper** from a file or an http(s) URL. Leave it unset and Lumen draws its own dark background.
@@ -26,7 +28,8 @@ A wireless keyboard with a touchpad works alongside the remote.
 | Click | Opens it |
 | Right-click, or click and hold | Opens the card's menu |
 | Click beside a menu | Closes it |
-| Wheel or two-finger scroll | Scrolls the rows and the grid |
+| Wheel or two-finger scroll | Scrolls the page and the grid |
+| Shift and the wheel, or two fingers sideways | Scrolls the row under the pointer |
 | Arrow keys and Enter | Same as the remote. Hold Enter for the menu |
 | Esc | Back |
 
@@ -95,6 +98,7 @@ adb shell am broadcast -n io.github.kylephillipsau.lumen/.ReloadReceiver -a io.g
   "continueWatching": { "enabled": true, "apps": [] },
   "vlc": { "enabled": true },
   "newVideos": { "enabled": true },
+  "explore": { "enabled": true },
   "wallpaper": { "image": null, "dim": 0.45 },
   "dashboard": null,
   "clock": true,
@@ -106,10 +110,11 @@ adb shell am broadcast -n io.github.kylephillipsau.lumen/.ReloadReceiver -a io.g
 |---|---|
 | `favorites` | Package names on the home row, left to right. |
 | `hidden` | Package names left out of All apps. |
-| `continueWatching.enabled` | Turn the top row off. |
+| `continueWatching.enabled` | Turn Continue watching off for every app but VLC. |
 | `continueWatching.apps` | Only show these packages. An empty list shows every app that published a programme. |
 | `vlc.enabled` | Turn VLC's row off. |
 | `newVideos.enabled` | Turn SmartTube's row off. |
+| `explore.enabled` | Turn off what apps suggest. |
 | `wallpaper.image` | A file name in the same folder, or an `http`/`https` URL. `null` is the built-in dark background. |
 | `wallpaper.dim` | Black overlay on the picture. `0` leaves it alone, `1` is black. |
 | `dashboard` | An `http` or `https` page, shown from a tile on the home row. `null` hides the tile. A Grafana public dashboard works here. |

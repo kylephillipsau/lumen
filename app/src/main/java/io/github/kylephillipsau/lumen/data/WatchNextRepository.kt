@@ -26,6 +26,10 @@ data class WatchNextItem(
     val lastEngagementMillis: Long,
     /** The publisher's own id. VLC puts the file's address here. */
     val contentId: String? = null,
+    /** The poster is taller than it is wide. */
+    val isPortrait: Boolean = false,
+    /** A library to open, rather than something to watch. */
+    val isLibrary: Boolean = false,
 )
 
 fun WatchNextItem.headline(): String =
@@ -92,9 +96,11 @@ class WatchNextRepository(private val context: Context) {
                     hidden++
                     continue
                 }
+                val app = cols.string("package_name").orEmpty()
+                val opens = cols.string("intent_uri").orEmpty() + cols.string("content_id").orEmpty()
                 out += WatchNextItem(
-                    id = cols.long("_id"),
-                    packageName = cols.string("package_name").orEmpty(),
+                    id = if (opens.isEmpty()) cols.long("_id") else stableId("$app $opens"),
+                    packageName = app,
                     title = cols.string("title").orEmpty(),
                     episodeTitle = cols.string("episode_title"),
                     seasonNumber = cols.string("season_display_number"),

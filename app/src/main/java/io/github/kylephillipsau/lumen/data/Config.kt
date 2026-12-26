@@ -41,6 +41,11 @@ data class NewVideosConfig(
 )
 
 @Serializable
+data class ExploreConfig(
+    val enabled: Boolean = true,
+)
+
+@Serializable
 data class LumenConfig(
     /** Packages pinned to the home screen, in order. */
     val favorites: List<String> = emptyList(),
@@ -49,8 +54,10 @@ data class LumenConfig(
     val continueWatching: ContinueWatchingConfig = ContinueWatchingConfig(),
     /** VLC's part-watched files, in a row of their own. */
     val vlc: VlcConfig = VlcConfig(),
-    /** SmartTube's new uploads, under Continue watching. */
+    /** SmartTube's new uploads, under Explore. */
     val newVideos: NewVideosConfig = NewVideosConfig(),
+    /** What apps suggest watching, under Explore. */
+    val explore: ExploreConfig = ExploreConfig(),
     val wallpaper: WallpaperConfig = WallpaperConfig(),
     /** http(s) page on the home row, such as a Grafana public dashboard. Null hides the tile. */
     val dashboard: String? = null,

@@ -29,6 +29,7 @@ internal fun PosterCard(
     onLongClick: (() -> Unit)? = null,
     focusRequester: FocusRequester? = null,
     onFocusChange: (Boolean) -> Unit = {},
+    aspectRatio: Float = 16f / 9f,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -60,6 +61,6 @@ internal fun PosterCard(
             ),
         ),
     ) {
-        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f), content = content)
+        Box(Modifier.fillMaxWidth().aspectRatio(aspectRatio), content = content)
     }
 }

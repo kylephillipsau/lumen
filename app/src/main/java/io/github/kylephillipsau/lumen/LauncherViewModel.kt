@@ -11,18 +11,20 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import androidx.core.content.ContextCompat
+import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.kylephillipsau.lumen.data.AppEntry
 import io.github.kylephillipsau.lumen.data.AppsRepository
 import io.github.kylephillipsau.lumen.data.ConfigStore
+import io.github.kylephillipsau.lumen.data.ExploreRepository
+import io.github.kylephillipsau.lumen.data.HomeRow
 import io.github.kylephillipsau.lumen.data.LumenConfig
-import io.github.kylephillipsau.lumen.data.NewVideosRepository
 import io.github.kylephillipsau.lumen.data.READ_TV_LISTINGS
-import io.github.kylephillipsau.lumen.data.VLC_PACKAGE
 import io.github.kylephillipsau.lumen.data.WatchNextItem
 import io.github.kylephillipsau.lumen.data.WatchNextRepository
-import io.github.kylephillipsau.lumen.data.vlcRow
+import io.github.kylephillipsau.lumen.data.exploreRows
+import io.github.kylephillipsau.lumen.data.resumeRows
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -46,7 +48,10 @@ class LauncherViewModel(app: android.app.Application) : AndroidViewModel(app) {
     private val configStore = (app as LumenApp).configStore
     private val appsRepo = AppsRepository(app)
     private val watchRepo = WatchNextRepository(app)
-    private val videosRepo = NewVideosRepository(app)
+    private val exploreRepo = ExploreRepository(app)
+
+    /** When Lumen last opened each app. */
+    private val openedPrefs = app.getSharedPreferences("opened", Context.MODE_PRIVATE)
 
     val config: StateFlow<LumenConfig> = configStore.config
     private val updater = (app as LumenApp).updater
@@ -56,7 +61,8 @@ class LauncherViewModel(app: android.app.Application) : AndroidViewModel(app) {
 
     private val _apps = MutableStateFlow<List<AppEntry>>(emptyList())
     private val _watch = MutableStateFlow<List<WatchNextItem>>(emptyList())
-    private val _videos = MutableStateFlow<List<WatchNextItem>>(emptyList())
+    private val _channels = MutableStateFlow<List<HomeRow>>(emptyList())
+    private val _opened = MutableStateFlow(readOpened())
     private val _hasPermission = MutableStateFlow(false)
     private val _watchReady = MutableStateFlow(false)
     private val _appsReady = MutableStateFlow(false)
@@ -85,24 +91,19 @@ class LauncherViewModel(app: android.app.Application) : AndroidViewModel(app) {
         cfg.hidden.mapNotNull { byPkg[it] }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
-    val continueWatching: StateFlow<List<WatchNextItem>> = combine(_watch, config) { items, cfg ->
-        val cw = cfg.continueWatching
-        when {
-            !cw.enabled -> emptyList()
-            cw.apps.isEmpty() -> items
-            else -> items.filter { it.packageName in cw.apps }
-        }.filter { it.packageName != VLC_PACKAGE }.take(MAX_CONTINUE_WATCHING)
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    /** App names by package, for the row titles. */
+    val appLabels: StateFlow<Map<String, String>> = _apps
+        .map { apps -> apps.associate { it.packageName to it.label } }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
 
-    val vlc: StateFlow<List<WatchNextItem>> = combine(_watch, config) { items, cfg ->
-        if (cfg.vlc.enabled) vlcRow(items).take(MAX_CONTINUE_WATCHING) else emptyList()
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    /** One row for each app with something to carry on with, the app opened last first. */
+    val resume: StateFlow<List<HomeRow>> = combine(_watch, config, _opened, ::resumeRows)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
-    val newVideos: StateFlow<List<WatchNextItem>> = combine(_videos, config) { items, cfg ->
-        if (cfg.newVideos.enabled) items else emptyList()
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val explore: StateFlow<List<HomeRow>> = combine(_channels, resume, config, _opened, ::exploreRows)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
-    private val videoSignals = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    private val channelSignals = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     private val watchSignals = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     private val packageSignals = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
@@ -112,9 +113,9 @@ class LauncherViewModel(app: android.app.Application) : AndroidViewModel(app) {
         }
     }
 
-    private val videosObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
+    private val channelsObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) {
-            videoSignals.tryEmit(Unit)
+            channelSignals.tryEmit(Unit)
         }
     }
 
@@ -136,14 +137,19 @@ class LauncherViewModel(app: android.app.Application) : AndroidViewModel(app) {
             }
         }
         viewModelScope.launch {
-            _videos.value = withContext(Dispatchers.IO) { videosRepo.load() }
-            // SmartTube clears the list and adds it back row by row. Wait for it to finish.
-            videoSignals.debounce(1_000).collect {
-                _videos.value = withContext(Dispatchers.IO) { videosRepo.load() }
+            _channels.value = withContext(Dispatchers.IO) { exploreRepo.load() }
+            // Apps clear their channels and add them back row by row. Wait for them to finish.
+            channelSignals.debounce(2_000).collect {
+                _channels.value = withContext(Dispatchers.IO) { exploreRepo.load() }
             }
         }
         viewModelScope.launch {
-            packageSignals.debounce(400).collect { reloadApps() }
+            packageSignals.debounce(400).collect {
+                reloadApps()
+                // An app that was removed takes its rows with it, without a word from TvProvider.
+                refreshWatchNext()
+                channelSignals.tryEmit(Unit)
+            }
         }
         refreshPermission()
         refreshWatchNext()
@@ -155,7 +161,7 @@ class LauncherViewModel(app: android.app.Application) : AndroidViewModel(app) {
         app.contentResolver.registerContentObserver(
             TvContract.PreviewPrograms.CONTENT_URI,
             true,
-            videosObserver,
+            channelsObserver,
         )
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_PACKAGE_ADDED)
@@ -169,12 +175,21 @@ class LauncherViewModel(app: android.app.Application) : AndroidViewModel(app) {
 
     fun installUpdate() = updater.install()
 
+    /** Shows on the next return to Home, so the rows don't move while the app is opening. */
+    fun noteOpened(packageName: String) {
+        openedPrefs.edit { putLong(packageName, System.currentTimeMillis()) }
+    }
+
+    private fun readOpened(): Map<String, Long> =
+        openedPrefs.all.mapNotNull { (app, time) -> (time as? Long)?.let { app to it } }.toMap()
+
     fun onResume() {
+        _opened.value = readOpened()
         updater.checkIfDue()
         configStore.reload()
         refreshPermission()
         refreshWatchNext()
-        videoSignals.tryEmit(Unit)
+        channelSignals.tryEmit(Unit)
     }
 
     fun onHomePressed() {
@@ -228,7 +243,7 @@ class LauncherViewModel(app: android.app.Application) : AndroidViewModel(app) {
 
     override fun onCleared() {
         getApplication<android.app.Application>().contentResolver.unregisterContentObserver(watchObserver)
-        getApplication<android.app.Application>().contentResolver.unregisterContentObserver(videosObserver)
+        getApplication<android.app.Application>().contentResolver.unregisterContentObserver(channelsObserver)
         runCatching { getApplication<android.app.Application>().unregisterReceiver(packageReceiver) }
     }
 
@@ -251,9 +266,6 @@ class LauncherViewModel(app: android.app.Application) : AndroidViewModel(app) {
 
     private companion object {
         const val TAG = "Lumen"
-
-        /** Some apps never clear old entries, and each one loads artwork. */
-        const val MAX_CONTINUE_WATCHING = 30
 
         /** Home-row order the first time there is no config file. */
         val KNOWN_MEDIA_APPS = listOf(

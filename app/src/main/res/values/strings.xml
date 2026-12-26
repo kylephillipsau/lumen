@@ -1,8 +1,10 @@
 <resources>
     <string name="app_name">Lumen</string>
     <string name="continue_watching">Continue watching</string>
-    <string name="vlc">VLC</string>
     <string name="new_videos">New videos</string>
+    <string name="explore">Explore</string>
+    <!-- A row and the app it belongs to: "Continue watching · Jellyfin" -->
+    <string name="row_of_app">%1$s · %2$s</string>
     <string name="all_apps">All apps</string>
     <string name="update_to">Update Lumen to %1$s</string>
     <string name="update_downloading">Downloading…</string>

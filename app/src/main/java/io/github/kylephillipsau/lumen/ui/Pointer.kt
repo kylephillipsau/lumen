@@ -25,6 +25,7 @@ import androidx.compose.ui.input.pointer.PointerEventTimeoutCancellationExceptio
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.isSecondaryPressed
+import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
@@ -123,7 +124,7 @@ private fun FocusRequester.focusExactly() {
     repeat(2) { runCatching { requestFocus() } }
 }
 
-/** Lets an ordinary vertical wheel scroll a horizontal row. */
+/** Shift and the wheel scroll a horizontal row. The wheel alone scrolls the page. */
 @Composable
 internal fun Modifier.wheelScrollsRow(state: ScrollableState): Modifier {
     val scope = rememberCoroutineScope()
@@ -135,6 +136,7 @@ internal fun Modifier.wheelScrollsRow(state: ScrollableState): Modifier {
                 if (event.type != PointerEventType.Scroll) continue
                 val change = event.changes.firstOrNull() ?: continue
                 val delta = change.scrollDelta
+                if (!event.keyboardModifiers.isShiftPressed) continue
                 if (change.isConsumed || delta.x != 0f || delta.y == 0f) continue
                 change.consume()
                 scope.launch { state.scrollBy(delta.y * step) }
